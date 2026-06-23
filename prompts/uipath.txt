@@ -1,0 +1,381 @@
+# ╔══════════════════════════════════════════════════════════════════════════════╗
+# ║         UiPath Interview Question Bank — AI Voice Interview Agent          ║
+# ║                                                                            ║
+# ║  This file is loaded by the AI interviewer as context. The agent draws     ║
+# ║  questions from here during live voice interviews.                         ║
+# ║                                                                            ║
+# ║  HOW TO ADD QUESTIONS:                                                     ║
+# ║  1. Find the right TOPIC section below (or add a new one)                 ║
+# ║  2. Add your question under the correct level: L1 / L2 / L3               ║
+# ║  3. Include the EXPECTED ANSWER — the agent uses this to evaluate          ║
+# ║  4. Optionally add FOLLOW-UP and PROBE questions                           ║
+# ║  5. Use the format shown in existing questions                             ║
+# ║                                                                            ║
+# ║  LEVELS:                                                                   ║
+# ║    L1 = Junior (0-2 yrs) — definitions, basic concepts, "what is X"       ║
+# ║    L2 = Mid (2-5 yrs) — how/why, trade-offs, practical application        ║
+# ║    L3 = Senior (5+ yrs) — architecture design, edge cases, debugging      ║
+# ║                                                                            ║
+# ║  QUESTION TYPES:                                                           ║
+# ║    DIRECT    = Straightforward knowledge question                          ║
+# ║    SCENARIO  = "You are tasked with..." situational question               ║
+# ║    FOLLOW-UP = Asked only if the initial answer is vague                   ║
+# ║    HANDS-ON  = Screen-sharing practical exercise (future use)              ║
+# ║                                                                            ║
+# ║  Last updated: May 2026                                                    ║
+# ║  Contributors: Add your name when you contribute questions                 ║
+# ╚══════════════════════════════════════════════════════════════════════════════╝
+
+
+# ═══════════════════════════════════════════
+# TOPIC 1: REFramework — Architecture & Design
+# ═══════════════════════════════════════════
+
+## L1 — Fundamentals
+
+QUESTION [L1, DIRECT]: What are the four states in REFramework and what does each one do?
+EXPECTED: Init reads Config.xlsx and opens applications. Get Transaction Data fetches the next item. Process Transaction does the actual work. End Process closes everything. They run in a loop — after processing one item, it returns to get the next.
+FOLLOW-UP: Can you use REFramework without Orchestrator Queues?
+EXPECTED: Yes. Modify GetTransactionData.xaml to read from an Excel DataTable using index-based row retrieval. TransactionItem type changes from QueueItem to DataRow. Trade-off is losing Orchestrator's built-in retry tracking and multi-robot distribution.
+
+QUESTION [L1, DIRECT]: What is the difference between a Business Exception and a System Exception?
+EXPECTED: Business Exception means data is wrong (e.g. missing vendor name) — retrying won't fix it. System Exception means the environment broke (app crash, network down) — retrying might work. Business Exceptions skip to the next item. System Exceptions trigger Init restart and retry.
+
+QUESTION [L1, DIRECT]: What is Config.xlsx and what are its different sheets used for?
+EXPECTED: Settings sheet has static values that don't change across environments. Assets sheet lists Orchestrator Asset names fetched at runtime — so values differ between Dev/UAT/Prod without code changes.
+
+## L2 — Intermediate
+
+QUESTION [L2, DIRECT]: Why doesn't REFramework read Config.xlsx again during retries after a System Exception?
+EXPECTED: The Config dictionary is already in memory from the first Init. The framework checks if Config has data — if it does, it skips reading the file and only restarts applications. This saves time during retries.
+
+QUESTION [L2, SCENARIO]: Your REFramework process uses an Excel file as the data source. After processing row 50 of 500, a System Exception occurs. After Init restarts, the process starts from row 1 instead of retrying row 50. What's wrong?
+EXPECTED: The developer re-reads the Excel file inside InitAllApplications.xaml. Every Init re-run reloads the DataTable and resets TransactionNumber. Fix: read the Excel only during the first Init (when Config is Nothing), store the DataTable at Main.xaml scope.
+
+QUESTION [L2, SCENARIO]: Your client requires an interim summary email after every 50 transactions. Where do you implement this without breaking REFramework?
+EXPECTED: Do NOT add a fifth state. Add a counter variable that increments in Process Transaction. At the end of Process.xaml, check if divisible by 50, invoke SendInterimReport.xaml, reset counter. Keeps the standard 4-state architecture intact.
+
+## L3 — Senior / Architect
+
+QUESTION [L3, SCENARIO]: Your process must handle journal entries in strict chronological order. Entry 5 depends on the balance from Entry 4. If Entry 4 fails, entries 5-500 cannot be processed. Standard REFramework skips failed items. How do you modify it?
+EXPECTED: Options include stop-on-first-failure (throw System.Exception to trigger End Process, flag remaining items as Blocked), skip-and-hold pattern (cascade-mark dependent items as Blocked), or don't use queues (use DataTable with single robot for sequential guarantees). Key insight: sequential dependency conflicts with parallel processing.
+
+QUESTION [L3, SCENARIO]: Your Performer processes 3,000 items daily over 8 hours. The web application has a 30-minute session timeout. How do you handle this proactively?
+EXPECTED: Strategy 1 — periodic re-auth in GetTransactionData (check LastLoginTime, re-authenticate if approaching timeout). Strategy 2 — session check in Process.xaml (Element Exists for login page). Strategy 3 — token refresh via API. Strategy 4 — let timeout trigger System Exception and rely on Init restart. Best: combine Strategy 1 (proactive) with Strategy 2 (safety net).
+
+QUESTION [L3, SCENARIO]: Your process has MaxRetryNumber = 2 in Config.xlsx. The Orchestrator Queue also has Max Retries = 3. How many total attempts does the robot make?
+EXPECTED: These are separate mechanisms that stack. REFramework retry: 1 original + 2 retries = 3 attempts per queue pickup. Queue retry: after all 3 fail, Orchestrator re-queues up to 3 times. Worst case: 3 × 4 = 12 total attempts. Best practice: use ONE retry mechanism, not both.
+
+
+# ═══════════════════════════════════════════
+# TOPIC 2: Orchestrator — Queues, Assets, Triggers & Configuration
+# ═══════════════════════════════════════════
+
+## L1 — Fundamentals
+
+QUESTION [L1, DIRECT]: What is the difference between a Queue Trigger and a Time Trigger?
+EXPECTED: Time Trigger starts a job on a schedule (e.g. every day at 8 AM). Queue Trigger starts a job when new items appear in a queue. Queue Triggers are better for unpredictable workloads — robots only run when there's work.
+
+QUESTION [L1, DIRECT]: What are Orchestrator Assets and what types are available?
+EXPECTED: Assets are shared variables stored in Orchestrator. Types: Text (strings), Integer (numbers), Boolean (true/false), Credential (username + encrypted password). Values can be changed without redeploying code.
+
+QUESTION [L1, DIRECT]: What is the difference between Get Transaction Item and Get Queue Items?
+EXPECTED: Get Transaction Item retrieves ONE item and locks it (In Progress). Used by Performers. Get Queue Items retrieves a LIST based on filters WITHOUT locking. Used for reporting and monitoring.
+
+## L2 — Intermediate
+
+QUESTION [L2, SCENARIO]: Your queue has 200 items: 50 High priority, 150 Normal. The bot is already running. Another bot adds 30 Urgent items. What order does Get Transaction Item follow?
+EXPECTED: Get Transaction Item respects priority: Urgent first, then High, then Normal. Within the same priority, items are served FIFO (first-in, first-out). The 30 new Urgent items jump ahead of both High and Normal items.
+
+QUESTION [L2, SCENARIO]: Your Dispatcher runs every 30 minutes via Time Trigger, reading invoices from email. How do you prevent duplicate queue items across consecutive runs?
+EXPECTED: Enable "Enforce Unique Reference" on the queue. Set each item's Reference to a unique key (e.g. Message-ID + attachment name). Orchestrator rejects items with duplicate references. Alternative: track last-processed timestamp in an Orchestrator Asset.
+
+QUESTION [L2, DIRECT]: What is a per-robot value on an Asset and when would you use it?
+EXPECTED: Per-robot (per-account) values allow the same Asset name to return different values depending on which robot account is executing. Use case: 5 robots share a process but the fifth robot needs a different output path due to a different network drive.
+
+## L3 — Senior / Architect
+
+QUESTION [L3, SCENARIO]: You have 50 automations across Finance, HR, and IT Ops, each with Dev/UAT/Prod environments. Design the Orchestrator folder structure.
+EXPECTED: Hierarchical Modern Folders by department (Finance/, HR/, IT_Operations/, Shared/), sub-folders by environment (Finance/Dev, Finance/UAT, Finance/Prod). RBAC per folder. Shared/Libraries for cross-department reusable packages. CI/CD service account for Prod deployments only.
+
+QUESTION [L3, SCENARIO]: The security team rotates SAP credentials every 30 days. When the password changes, all robots fail until someone manually updates the Orchestrator Asset. How do you achieve zero-downtime rotation?
+EXPECTED: Best: integrate with CyberArk/Azure Key Vault — Orchestrator auto-fetches updated credentials. Interim: dual-credential failover (SAP_Primary + SAP_Backup — try primary, fall back to backup). Also possible: API-based credential updater process, or coordinate rotation during maintenance windows.
+
+QUESTION [L3, SCENARIO]: Two processes share SAP. Process A (8 AM, 2 hours) and Process B (9 AM, 3 hours) overlap causing data corruption. How do you prevent this?
+EXPECTED: Options: sequential scheduling (stagger times), Orchestrator Job dependency (Scheduler Orchestration Process that chains A then B), semaphore via Asset (SAP_Exclusive_Lock), or separate SAP sessions per process. Best: Job dependency for simple cases, semaphore asset for many SAP-dependent processes.
+
+
+# ═══════════════════════════════════════════
+# TOPIC 3: Exception Handling — Try-Catch, Retry, Throw/Rethrow
+# ═══════════════════════════════════════════
+
+## L1 — Fundamentals
+
+QUESTION [L1, DIRECT]: What is a Try-Catch and when do you use it?
+EXPECTED: Try contains activities that might fail. Catch handles the error (log, screenshot, decide to retry or skip). Finally runs cleanup regardless of success or failure. Without Try-Catch, an unhandled error crashes the entire process.
+
+QUESTION [L1, DIRECT]: What is the difference between Throw and Rethrow?
+EXPECTED: Throw creates a new exception with your message — resets the stack trace. Rethrow passes the original exception forward with the original stack trace preserved. Rethrow can only be used inside a Catch block.
+
+QUESTION [L1, DIRECT]: What is a Retry Scope and how is it different from Try-Catch?
+EXPECTED: Try-Catch handles an error once. Retry Scope automatically retries the action multiple times with delays. Designed for temporary failures (slow page load, network glitch).
+
+## L2 — Intermediate
+
+QUESTION [L2, DIRECT]: If you put 10 activities inside a Retry Scope and activity 7 fails, does it resume from 7 on retry?
+EXPECTED: No. It restarts from Activity 1. The entire Action section re-executes. This is why you should keep the Action section small — only wrap the specific activity that might fail.
+
+QUESTION [L2, DIRECT]: In what order should you arrange multiple Catch blocks?
+EXPECTED: Most specific first, most general last. Example: SelectorNotFoundException, then BusinessRuleException, then System.Exception. If System.Exception is listed first, it catches everything and specific catches never execute.
+
+QUESTION [L2, SCENARIO]: A developer catches System.Exception in Process.xaml and rethrows it as BusinessRuleException to avoid Init restarts. After deployment, 300 transactions fail because the target app was frozen. What went wrong?
+EXPECTED: By converting System to Business exceptions, the developer disabled Init restart and retry. The frozen app was never restarted. ConsecutiveSystemExceptions counter never incremented. This is one of the most dangerous REFramework anti-patterns.
+
+## L3 — Senior / Architect
+
+QUESTION [L3, SCENARIO]: Your process sends 500 emails daily. The email server starts rejecting with "452 Too Many Recipients." The robot restarts Init for every email, wasting 2 hours. What should the developer have done?
+EXPECTED: SMTP rate limiting isn't fixed by restarting Outlook. Should catch the specific error, add a 5-minute delay, retry within Process.xaml using Retry Scope. Add circuit breaker — if 5 consecutive emails fail, stop email sending for this run. Key principle: match retry strategy to failure type.
+
+QUESTION [L3, SCENARIO]: Your process has a daily 3 PM cutoff in the banking app. One day volume is 3x normal and the robot still has 200 items at 3 PM. Every remaining item fails as System Exception. How do you handle the cutoff?
+EXPECTED: Add time check in GetTransactionData.xaml or Process.xaml. If past 3 PM, set TransactionItem = Nothing to trigger graceful End Process. Remaining items stay as New in queue for next day. Advanced: at 2:45 PM switch to fast mode or send alert.
+
+
+# ═══════════════════════════════════════════
+# TOPIC 4: Selectors, UI Automation & Modern Design
+# ═══════════════════════════════════════════
+
+## L1 — Fundamentals
+
+QUESTION [L1, DIRECT]: What is a Selector in UiPath?
+EXPECTED: An XML string that uniquely identifies a UI element — contains attributes like tag, id, class, name, innertext. UiPath uses selectors to find and interact with elements.
+
+QUESTION [L1, DIRECT]: What is the difference between SimulateClick and default Click?
+EXPECTED: Default Click physically moves the mouse cursor. SimulateClick sends the click directly via Windows messages without moving the mouse. SimulateClick is faster, works on locked screens, doesn't interfere with other windows. Default Click needed for some apps that don't respond to simulated input.
+
+QUESTION [L1, DIRECT]: What is an Anchor in UI Automation?
+EXPECTED: A stable element near your target that helps UiPath find the right element. Example: use the label "First Name:" as anchor for the adjacent text field. Even if the text field's attributes change, the anchor relationship stays stable.
+
+## L2 — Intermediate
+
+QUESTION [L2, DIRECT]: How do you use a variable inside a selector? When would you use a variable vs a wildcard?
+EXPECTED: Use double curly braces: {{variableName}}. Wildcard (*) = "I don't care what this part is" — use when you want to ignore dynamic parts. Variable = "I know exactly what this should be" — use when targeting a specific element at runtime.
+
+QUESTION [L2, SCENARIO]: A selector breaks after every web deployment. It contains id='btn_a7f3e2d1-4b89' and class='css-1dbjc4n'. What do you fix?
+EXPECTED: Both are dynamically generated (GUID in id, CSS module hashes in class). Remove both. Replace with stable attributes: innertext='Submit' or aria-label. Add an Anchor. Enable Fuzzy Selector as fallback.
+
+QUESTION [L2, DIRECT]: What is Check App State and how is it different from Element Exists?
+EXPECTED: Both check if a UI element is present. Check App State has two outcome branches and reacts immediately when condition is met. Element Exists returns a Boolean and continues. Check App State is better for waiting — no wasted time.
+
+## L3 — Senior / Architect
+
+QUESTION [L3, SCENARIO]: A web page renders a table inside a canvas element. There are no HTML selectors for individual cells. A dropdown filters the table data. How do you extract filtered data for each dropdown option?
+EXPECTED: Check for underlying API in DevTools Network tab (best approach). If no API, use Inject JS to access the chart/table library's data object. For dropdown iteration, use Find Children to get all options. Fallback: Take Screenshot + OCR.
+
+QUESTION [L3, SCENARIO]: After clicking Submit, one of three things might happen: success page, error message, or session timeout popup. Which activity do you use?
+EXPECTED: Pick activity with three Pick Branches. Each trigger is a Check App State for one outcome. All triggers run simultaneously — whichever appears first, that branch handles it instantly. Much faster than sequential If-Else checking.
+
+
+# ═══════════════════════════════════════════
+# TOPIC 5: DataTable, LINQ & Data Manipulation
+# ═══════════════════════════════════════════
+
+## L1 — Fundamentals
+
+QUESTION [L1, DIRECT]: What is the For Each Row in Data Table activity and how is it different from For Each?
+EXPECTED: For Each Row is typed for DataTables — loop variable is DataRow, access via CurrentRow("ColumnName"). Generic For Each treats it as Object requiring casting. Always use For Each Row with DataTables.
+
+## L2 — Intermediate
+
+QUESTION [L2, DIRECT]: How do you search for a specific value in a DataTable? Give three approaches.
+EXPECTED: 1) DataTable.Select method — fast for simple conditions. 2) LINQ Where — flexible for complex criteria. 3) Lookup Dictionary — O(1) for repeated lookups. Avoid: nested For Each loops which are O(n²).
+
+QUESTION [L2, SCENARIO]: You have dt_Invoices (50K rows) and dt_Payments (45K rows). You need invoices without a matching payment. A developer's nested loop takes 45 minutes. How do you optimize?
+EXPECTED: Replace O(n²) nested loop with HashSet or Dictionary lookup. Build a HashSet of payment InvoiceNumbers, filter invoices not in the set. Reduces 45 minutes to under 5 seconds.
+
+## L3 — Senior / Architect
+
+QUESTION [L3, SCENARIO]: An Excel file sometimes has 2-3 comment rows at the top before the real headers. Your Read Range with AddHeaders=True fails. How do you handle dynamic header positions?
+EXPECTED: Read without headers (AddHeaders=False). Loop through first 10 rows to find the row matching expected column names. Set column names from that row. Remove rows above it. Wrap in reusable workflow.
+
+
+# ═══════════════════════════════════════════
+# TOPIC 6: Document Understanding & IXP
+# ═══════════════════════════════════════════
+
+## L2 — Intermediate
+
+QUESTION [L2, DIRECT]: What is the difference between Read PDF Text, Read PDF with OCR, and Document Understanding? When do you use each?
+EXPECTED: Read PDF Text works only on text-based (digital) PDFs — fastest, no AI units. Read PDF with OCR works on scanned/image PDFs. Document Understanding handles both plus intelligent field extraction with ML models, confidence scores, and validation. Use DU for varied formats and high-value extraction.
+
+QUESTION [L2, SCENARIO]: You have three invoice types: structured (same vendor, identical layout), semi-structured (50 vendors, similar fields), and free-form (international, varying languages). Which extractor for each?
+EXPECTED: Structured — Regex or Form Extractor (rule-based, fast, no AI units). Semi-structured — ML Extractor (trained on examples, handles layout variations). Free-form — Generative Extraction or ML Extractor with extensive training data across languages.
+
+## L3 — Senior / Architect
+
+QUESTION [L3, SCENARIO]: Your DU process achieves 88% accuracy but the target is 95%. You have 1,000 corrected invoices from Validation Station. How do you improve?
+EXPECTED: Active learning loop — export corrections, review annotation quality, retrain model, evaluate before deploying (check per-field accuracy), deploy with shadow testing (10% canary for 1-2 weeks). Bad training data makes the model worse.
+
+QUESTION [L3, SCENARIO]: Your DU process consumes 15 AI Units per document. At 1,000 documents/day, monthly cost is significant. How do you reduce consumption?
+EXPECTED: Pre-classify documents (route structured ones to Regex extractor — 0 AI units). Use confidence thresholds for straight-through processing (skip Validation Station for high-confidence). Reduce the number of fields extracted to only what's needed. Optimize page count (split multi-document PDFs before processing).
+
+
+# ═══════════════════════════════════════════
+# TOPIC 7: API Integration & HTTP Request
+# ═══════════════════════════════════════════
+
+## L1 — Fundamentals
+
+QUESTION [L1, DIRECT]: Name the four main HTTP methods and give a UiPath example for each.
+EXPECTED: GET (fetch customer details), POST (create new invoice), PUT (update full customer record), DELETE (remove temp files). Bonus: PATCH for partial updates.
+
+## L2 — Intermediate
+
+QUESTION [L2, DIRECT]: What is the data type of the HTTP Request response and how do you extract a field from JSON?
+EXPECTED: Response is a String. Use Deserialize JSON to get JObject. Access fields via jsonResult("fieldName").ToString. For nested: jsonResult("customer")("address")("city"). For arrays: Deserialize JSON Array → loop with For Each (TypeArgument = JToken).
+
+QUESTION [L2, SCENARIO]: Your HTTP Request to an external API intermittently returns 429 (Too Many Requests). How do you handle this?
+EXPECTED: Wrap in Retry Scope. Check status code — if 429, Throw to trigger retry. If 200, continue. If 400/404, throw BusinessRuleException (no retry). Advanced: parse Retry-After header for delay.
+
+
+# ═══════════════════════════════════════════
+# TOPIC 8: Multi-Bot Architecture & Production Design
+# ═══════════════════════════════════════════
+
+## L3 — Senior / Architect
+
+QUESTION [L3, SCENARIO]: 10,000 insurance claims daily, 3 minutes each, 8-hour window. Design the multi-bot architecture.
+EXPECTED: Capacity calculation: 10K × 3 min = 30,000 min. Available: 480 min. Need ~63 robots (plan 70-75 with buffer). Dispatcher (1 instance, Time Trigger) loads queue. Performer (70+ robots, Queue Trigger, MaxJobs=75). Infrastructure: Machine Templates across server pool. Reporting Consolidator at end of day.
+
+QUESTION [L3, SCENARIO]: Five robots write to a single shared Excel file. "File locked" errors are frequent. How do you solve this?
+EXPECTED: Best: each robot writes its own file, consolidator merges afterward. Alternatives: write to database instead, use Storage Buckets, queued write pattern (single Writer bot). Anti-pattern: global lock file which serializes and defeats parallelism.
+
+QUESTION [L3, SCENARIO]: A critical process v2.1 is being updated to v2.2. Last time, a direct deploy caused 200 transaction failures. How do you deploy safely?
+EXPECTED: Blue-green deployment. Deploy v2.2 alongside v2.1. Smoke test with 10-20 items. Canary deploy (10% traffic to v2.2). Monitor 24 hours. Full rollover if successful. Keep v2.1 package for 30-day rollback.
+
+
+# ═══════════════════════════════════════════
+# DRILL-DOWN SCENARIOS (for Layer 1→2→3 probing)
+# ═══════════════════════════════════════════
+
+SCENARIO 1: Invoice Processing Pipeline
+DESCRIPTION: "Your client receives 200+ vendor invoices daily as PDF email attachments in a shared mailbox. They need invoice data extracted and posted to SAP. Walk me through how you would automate this end to end."
+ROLE_LEVEL: Mid, Senior
+RUBRIC:
+  email_retrieval:
+    STRONG (2): Names Get IMAP/POP3/Outlook Mail, explains filtering by subject/sender/attachment type
+    ADEQUATE (1): Names an email activity but no filtering logic
+    WEAK (0): Says "read emails" without naming any activity
+  pdf_extraction:
+    STRONG (2): Distinguishes Read PDF Text vs OCR vs Document Understanding; explains when each applies
+    ADEQUATE (1): Mentions one approach but doesn't explain trade-offs
+    WEAK (0): Says "extract data from PDF" with no specifics
+  data_posting:
+    STRONG (2): Mentions SAP GUI automation, BAPI connector, or Type Into with selector strategy
+    ADEQUATE (1): Mentions interacting with SAP but no method specifics
+    WEAK (0): Says "enter data into the system"
+  error_handling:
+    STRONG (2): Describes Try-Catch + Retry Scope, distinguishes BRE vs System.Exception, mentions queue retry
+    ADEQUATE (1): Mentions Try-Catch but no exception taxonomy
+    WEAK (0): Says "handle errors" generically
+  architecture:
+    STRONG (2): Mentions RE Framework, Orchestrator queues, Config.xlsx, logging strategy
+    ADEQUATE (1): Mentions some structure but incomplete
+    WEAK (0): Describes linear workflow with no framework
+  selectors:
+    STRONG (2): Discusses dynamic selectors, anchor-based, fuzzy matching
+    ADEQUATE (1): Mentions selectors exist but no strategy
+    WEAK (0): No mention of selector handling
+  scalability:
+    STRONG (2): Discusses queue-based scaling, credential assets, unattended deployment, monitoring
+    ADEQUATE (1): Mentions one production concern
+    WEAK (0): No production considerations
+EDGE_CASES:
+  - "What happens when the PDF is a scanned image instead of text-based?"
+  - "What if the email has multiple attachments and only some are invoices?"
+  - "How would you handle the process if the web portal changes its UI and selectors break?"
+  - "What if you need to scale from 50 transactions/day to 5,000?"
+
+SCENARIO 2: Employee Onboarding Automation
+DESCRIPTION: "HR receives onboarding forms via a SharePoint folder. The bot validates fields, creates accounts in an internal web portal, and sends confirmation emails. How would you design this?"
+ROLE_LEVEL: Mid, Senior
+RUBRIC:
+  sharepoint_integration:
+    STRONG (2): Names SharePoint activities (Get Files, Download File), mentions file monitoring or trigger
+    ADEQUATE (1): Mentions reading from SharePoint generically
+    WEAK (0): No mention of how to access SharePoint
+  data_validation:
+    STRONG (2): Describes field-by-field validation logic, regex patterns, and handling invalid submissions
+    ADEQUATE (1): Mentions validation exists
+    WEAK (0): No mention of validation
+  web_automation:
+    STRONG (2): Discusses selector strategy, form filling, Check App State for page loads, attended vs unattended
+    ADEQUATE (1): Mentions filling a web form
+    WEAK (0): Says "enter data in the portal"
+  error_handling:
+    STRONG (2): Handles partial failures (account created but email failed), rollback strategy
+    ADEQUATE (1): Mentions Try-Catch
+    WEAK (0): No error handling discussion
+  architecture:
+    STRONG (2): Discusses RE Framework, queue-based approach, Config for environment-specific settings
+    ADEQUATE (1): Some structure
+    WEAK (0): Linear approach
+EDGE_CASES:
+  - "What if the portal requires 2FA during account creation?"
+  - "What if field formats vary across different HR regional offices?"
+  - "How do you handle partial failures — account created but confirmation email failed?"
+
+SCENARIO 3: Multi-Source Compliance Report
+DESCRIPTION: "You need to generate a weekly compliance report by pulling data from 3 different web portals, consolidating into Excel, and emailing to stakeholders. Walk me through the design."
+ROLE_LEVEL: Junior, Mid
+RUBRIC:
+  data_extraction:
+    STRONG (2): Names Data Scraping or Extract Table for each portal, handles different login methods
+    ADEQUATE (1): Mentions extracting data from websites
+    WEAK (0): Vague "get the data"
+  consolidation:
+    STRONG (2): Discusses Merge Data Table, LINQ joins, handling schema differences across portals
+    ADEQUATE (1): Mentions combining data
+    WEAK (0): No consolidation approach
+  scheduling:
+    STRONG (2): Orchestrator Time Trigger, Config.xlsx for parameters, credential management per portal
+    ADEQUATE (1): Mentions scheduling
+    WEAK (0): No scheduling consideration
+EDGE_CASES:
+  - "What if one portal is down on report day?"
+  - "What if the data schema changes on one portal?"
+  - "How do you handle credential rotation for 3 different portals?"
+
+
+# ═══════════════════════════════════════════
+# HOW TO ADD NEW TOPICS OR QUESTIONS
+# ═══════════════════════════════════════════
+#
+# To add a new topic section:
+# 1. Copy this template:
+#
+# # ═══════════════════════════════════════════
+# # TOPIC N: Your Topic Name
+# # ═══════════════════════════════════════════
+#
+# ## L1 — Fundamentals
+# QUESTION [L1, DIRECT]: Your question here?
+# EXPECTED: The ideal answer the agent should look for.
+# FOLLOW-UP: Optional follow-up if the answer is vague.
+# EXPECTED: Expected answer to the follow-up.
+#
+# ## L2 — Intermediate
+# QUESTION [L2, SCENARIO]: Scenario description...
+# EXPECTED: What a good candidate would say.
+#
+# ## L3 — Senior / Architect
+# QUESTION [L3, SCENARIO]: Complex scenario...
+# EXPECTED: What a senior candidate would cover.
+#
+# To add a new drill-down scenario:
+# 1. Copy the SCENARIO template above
+# 2. Fill in DESCRIPTION, ROLE_LEVEL, RUBRIC, EDGE_CASES
+# 3. Each rubric dimension needs STRONG/ADEQUATE/WEAK criteria
+#
+# Contributors:
+# - [Your Name, Date] — [What you added]
+# ═══════════════════════════════════════════
