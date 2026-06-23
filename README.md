@@ -2,7 +2,7 @@
 title: Protiviti Interview Candidate
 emoji: 🏢
 colorFrom: blue
-colorTo: orange
+colorTo: yellow
 sdk: docker
 pinned: false
 ---
